@@ -8,9 +8,11 @@
 
 - [Hardware Specs](#-hardware-specs)
 - [Setup Chronology](#-setup-chronology)
+- [Repository Map](#-repository-map)
 - [File System Architecture](#-file-system-architecture)
 - [Active Services & Projects](#️-active-services--projects)
 - [Scheduled Tasks (Cron Jobs)](#-scheduled-tasks-cron-jobs)
+- [Network & IP Addresses](#-network--ip-addresses)
 - [Remote Access (SSH)](#-remote-access-ssh)
 - [Boot Automation](#-boot-automation-termuxboot)
 
@@ -53,6 +55,35 @@
 
 ---
 
+## 🗺 Repository Map
+
+Each project is its own git repository. On the phone they all live side by side under `~/projects/`. (On the PC they sit side by side in `VScode/Projects/`.)
+
+| Repo | Role | Ports |
+|------|------|-------|
+| **Termux-Server-Document** | This repo: documentation of the server node | — |
+| **[Synapse](../Synapse)** | Central controller: dashboard to manage services, cron jobs, hardware and system health | API `8000`, UI `5173` |
+| **[Dendrite-LLM](../Dendrite-LLM)** | Self-hosted LLM chat app (managed by Synapse) | API `8001`, UI `3000` |
+| **[Dendrite-cron-jobs](../Dendrite-cron-jobs)** | Scheduled scripts run by `crond` (managed by Synapse's Cron tab) | — |
+
+Supporting services (not separate repos): PostgreSQL `5432`, Ollama `11434`, `sshd` `8022`, optional IP Webcam `8081`.
+
+```
+                    ┌────────────── Synapse ───────────────┐
+ browser ──────────▶│  dashboard · services · cron · health │
+                    └──┬──────────┬───────────┬────────────┘
+                       │          │           │
+              start/stop     edits crontab   termux-api
+                       │          │           │
+        ┌──────────────┼───┐      ▼           ▼
+        ▼              ▼   ▼   Dendrite-   torch / TTS /
+   PostgreSQL        Ollama  Dendrite-LLM   cron-jobs   vibrate
+                       ▲        │   │
+                       └────────┘   └──▶ PostgreSQL
+```
+
+---
+
 ## 📂 File System Architecture
 
 | Path                                            | Description                                                         |
@@ -61,7 +92,11 @@
 | `~/` (`/data/data/com.termux/files/home`)       | User home (`$HOME`)                                                 |
 | `/data/data/com.termux/files/usr/`              | System prefix (`$PREFIX`) — where packages like `python` are installed (viewable under superuser) |
 | `~/storage/shared` → `/storage/emulated/0/`    | Shared storage (Android internal storage)                           |
-| `~/projects/cron-jobs/`                         | Cron job scripts & metadata (scheduled tasks)                       |
+| `~/projects/Synapse/`                           | Synapse controller (backend + frontend, `venv-Synapse/` inside)     |
+| `~/projects/Dendrite-LLM/`                      | Dendrite-LLM app (`.pids/` holds its PIDs and logs)                 |
+| `~/projects/Dendrite-cron-jobs/`                | Cron job scripts (read by crond and by Synapse)                     |
+| `~/projects/ollama-logs/ollama.log`             | Ollama log, written when Synapse starts Ollama                      |
+| `~/.termux/boot/`                               | Termux:Boot scripts (`start-sshd`, `start-crond`)                   |
 
 ---
 ## 🎨 Ambient Visuals (The "Wall-Mount" Mode)
@@ -108,7 +143,7 @@ Primary relational database service running locally on Xiaomi 11 Lite 5G NE via 
 | **User** | `u0_a21` |
 | **Data Path** | `/data/data/com.termux/files/usr/var/lib/postgresql` |
 
-**Service Management:**
+**Service Management** (also available from the Synapse Services page):
 - **Start:** `pg_ctl -D $PREFIX/var/lib/postgresql start`
 - **Stop:** `pg_ctl -D $PREFIX/var/lib/postgresql stop`
 - **Status:** `pg_ctl -D $PREFIX/var/lib/postgresql status`
@@ -128,16 +163,27 @@ Local Large Language Model server running on the device.
   *(Starts in the background and logs output to `ollama.log` in the current directory)*
 - **Stop:** `pkill ollama`
 - **Port:** `11434`
+- **From Synapse:** the Services page starts Ollama the same way (`OLLAMA_HOST=0.0.0.0`) and logs to `~/projects/ollama-logs/ollama.log`.
 
 ### 🧠 Project Synapse
 
-**Project Synapse** is the primary *Smart Hub* application running on this node.
+**Project Synapse** is the central *Smart Hub*: one dashboard that controls everything else on this node. Full documentation: [Synapse/README.md](../Synapse/README.md).
 
 | Aspect                  | Detail                                                              |
 | ----------------------- | ------------------------------------------------------------------- |
-| **Role**                | Headless "Jarvis"-style controller                                  |
-| **Stack**               | FastAPI backend + React (Vite) frontend                             |
-| **Hardware Integration**| `termux-api` for physical hardware interaction (vibration, TTS, sensors) |
+| **Role**                | Headless "Jarvis"-style controller for the whole node               |
+| **Stack**               | FastAPI backend (`:8000`) + React 19 / Vite 7 frontend (`:5173`)    |
+| **Pages**               | Dashboard · Live Feed · Health · Services · Cron                    |
+| **Manages**             | PostgreSQL, Ollama and Dendrite-LLM (start/stop with dependency checks), cron jobs and the `crond` daemon |
+| **Hardware Integration**| `termux-api`: torch, TTS, vibration, battery                        |
+
+```bash
+cd ~/projects/Synapse
+./start_bg.sh     # backend + frontend in the background (PIDs in synapse.pid)
+./stop.sh
+```
+
+Open `http://<phone-ip>:5173` from any device on the LAN.
 
 ### 🌿 Dendrite-LLM
 
@@ -145,11 +191,13 @@ A self-hosted LLM chat application built for **Android (Termux)**, powered by **
 
 | Layer    | Technology                                   |
 |----------|----------------------------------------------|
-| Frontend | React 19, Vite 6, Tailwind CSS v4            |
-| Backend  | Python 3.13, FastAPI, SQLAlchemy, httpx      |
+| Frontend | React 19, Vite 6, Tailwind CSS v4 (`:3000`)  |
+| Backend  | Python 3.13, FastAPI, SQLAlchemy, httpx (`:8001`) |
 | Database | PostgreSQL                                   |
 | LLM      | Ollama (llama3.2:3b, configurable)           |
 | Platform | Android Termux (aarch64)                     |
+
+Start/stop with `~/projects/Dendrite-LLM/start.sh` / `stop.sh`, or from Synapse. It requires PostgreSQL and Ollama to be running. Docs: [Dendrite-LLM/README.md](../Dendrite-LLM/README.md).
 
 ---
 
@@ -160,7 +208,7 @@ Recurring tasks are managed by **`crond`** (from the `cronie` package), which re
 ### How It Works
 
 ```
-crond (daemon) ──reads──▶ crontab (schedule file) ──triggers──▶ scripts (~/projects/cron-jobs/)
+crond (daemon) ──reads──▶ crontab (schedule file) ──triggers──▶ scripts (~/projects/Dendrite-cron-jobs/)
 ```
 
 ### Service Management
@@ -180,10 +228,33 @@ crond (daemon) ──reads──▶ crontab (schedule file) ──triggers──
 
 | Job | Schedule | Expression | Description |
 |---|---|---|---|
-| **Stand-Up Reminder** | Every hour, 8 AM – 10 PM | `0 8-22 * * *` | TTS voice alert reminding you to get up from your chair |
+| **Stand-Up Reminder** | Every hour, 8 AM – 10 PM | `0 8-22 * * *` | Vibration + TTS voice alert reminding you to get up from your chair |
+| **News Reader** | Daily 8:05 AM | `5 8 * * *` | Spoken briefing: time, weather (Pune), market snapshot, India/World/Tech headlines, quote |
+| **Battery Checker** | Every 15 min | `2,17,32,47 * * * *` | TTS alert to plug in the charger when battery < 15% and discharging |
 
 > [!TIP]
-> Scripts, setup instructions, and Synapse integration context are in the [`cron-jobs/`](cron-jobs/) directory of this repository.
+> Scripts, setup instructions and Synapse integration details are in the [Dendrite-cron-jobs](../Dendrite-cron-jobs/README.md) repo. The Synapse **Cron** tab can toggle each job and start/stop `crond`.
+
+---
+
+## 🌐 Network & IP Addresses
+
+The phone gets its address from the router via DHCP, so it can change after a reboot, a router restart or a long Wi-Fi disconnect. Different address values are currently written in different places:
+
+| Where | Value | Effect if stale |
+|-------|-------|-----------------|
+| `C:\Users\achyu\.ssh\config` (`xiaomi-server`) | `192.168.1.112` | `ssh xiaomi-server` fails |
+| `Dendrite-LLM/frontend/.env` (`VITE_API_BASE_URL`) | `192.168.1.6:8001` | Chat UI loads but cannot reach its API |
+| `Synapse/frontend/.env` and `.env.local` (`VITE_API_BASE`) | `192.168.1.2:8000` | Dashboard loads but cannot reach its API (and Live Feed breaks) |
+
+Only one of these can match the phone at a time, so at least some of them are out of date. Check the current address with `ifconfig` or `termux-wifi-connectioninfo` on the phone.
+
+### How to stop chasing the IP
+
+1. **DHCP reservation (recommended).** In the router's admin page, bind the phone's MAC address to a fixed IP (e.g. `192.168.1.112`). On Android, set the Wi-Fi network's *Privacy → MAC type* to **Use device MAC**. Otherwise the phone presents a random MAC and the reservation will not match. Then update the values above once.
+2. **Let the browser decide.** Synapse already does this: if `VITE_API_BASE` is unset, it calls `http://<whatever host you typed>:8000`. Delete `VITE_API_BASE` from Synapse's `.env` files and it follows the IP automatically. The same approach can be applied to Dendrite-LLM's `client.js`.
+3. **Hostname instead of an IP in SSH.** Android has no reliable mDNS (`.local`) responder, so use a router DNS entry if the router supports one.
+4. **Overlay VPN (e.g. Tailscale).** Gives the phone a stable address that follows it across networks, which also helps for the "full home server" goal and remote access without opening router ports.
 
 ---
 
@@ -207,7 +278,7 @@ Host xiaomi-server
 ```
 
 > [!NOTE]
-> The `HostName` IP may change if the phone reconnects to the network. Update it as needed.
+> The `HostName` IP may change if the phone reconnects to the network. See [Network & IP Addresses](#-network--ip-addresses) for how to make it permanent.
 
 ### Optional: SSH Key Authentication
 
@@ -245,3 +316,5 @@ Set up SSH keys to skip the password prompt on every connection. *(Guide TBD)*
 |---|---|
 | `start-sshd` | Acquires wake-lock and starts the SSH daemon |
 | `start-crond` | Starts the cron daemon for scheduled tasks |
+
+> Synapse, Dendrite-LLM, PostgreSQL and Ollama are **not** auto-started on boot. Start them by hand or from Synapse (`~/projects/Synapse/start_bg.sh`). Adding a `start-synapse` boot script is a natural next step.
