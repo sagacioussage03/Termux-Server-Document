@@ -239,22 +239,46 @@ crond (daemon) ──reads──▶ crontab (schedule file) ──triggers──
 
 ## 🌐 Network & IP Addresses
 
-The phone gets its address from the router via DHCP, so it can change after a reboot, a router restart or a long Wi-Fi disconnect. Different address values are currently written in different places:
+The phone has two addresses (see `ifconfig` on the phone):
 
-| Where | Value | Effect if stale |
-|-------|-------|-----------------|
-| `C:\Users\achyu\.ssh\config` (`xiaomi-server`) | `192.168.1.112` | `ssh xiaomi-server` fails |
-| `Dendrite-LLM/frontend/.env` (`VITE_API_BASE_URL`) | `192.168.1.6:8001` | Chat UI loads but cannot reach its API |
-| `Synapse/frontend/.env` and `.env.local` (`VITE_API_BASE`) | `192.168.1.2:8000` | Dashboard loads but cannot reach its API (and Live Feed breaks) |
+| Interface | Example | Stability |
+|-----------|---------|-----------|
+| `wlan0` (home Wi-Fi) | `192.168.1.96` | Assigned by the router's DHCP. **Can change** after reboots or lease expiry |
+| `tun0` (Tailscale VPN) | `100.94.65.30` | **Stable**, works from any network |
 
-Only one of these can match the phone at a time, so at least some of them are out of date. Check the current address with `ifconfig` or `termux-wifi-connectioninfo` on the phone.
+### How the apps find the phone
 
-### How to stop chasing the IP
+Nothing in the code hardcodes an IP any more:
 
-1. **DHCP reservation (recommended).** In the router's admin page, bind the phone's MAC address to a fixed IP (e.g. `192.168.1.112`). On Android, set the Wi-Fi network's *Privacy → MAC type* to **Use device MAC**. Otherwise the phone presents a random MAC and the reservation will not match. Then update the values above once.
-2. **Let the browser decide.** Synapse already does this: if `VITE_API_BASE` is unset, it calls `http://<whatever host you typed>:8000`. Delete `VITE_API_BASE` from Synapse's `.env` files and it follows the IP automatically. The same approach can be applied to Dendrite-LLM's `client.js`.
-3. **Hostname instead of an IP in SSH.** Android has no reliable mDNS (`.local`) responder, so use a router DNS entry if the router supports one.
-4. **Overlay VPN (e.g. Tailscale).** Gives the phone a stable address that follows it across networks, which also helps for the "full home server" goal and remote access without opening router ports.
+| Component | How it picks the host |
+|-----------|-----------------------|
+| Synapse frontend → API (`:8000`) | The host in the browser's address bar |
+| Synapse Live Feed (`:8081`) | The host in the browser's address bar (override: `VITE_CAMERA_URL`) |
+| Dendrite-LLM frontend → API (`:8001`) | The host in the browser's address bar (override: `VITE_API_BASE_URL`) |
+| `ssh xiaomi-server` | Tailscale IP `100.94.65.30` (stable) |
+| `ssh xiaomi-server-lan` | Home Wi-Fi IP. Update it if `wlan0` changes |
+
+So the dashboards work at whichever address you open them: `http://192.168.1.96:5173`, `http://100.94.65.30:5173`, or `http://localhost:5173` on the phone.
+
+### SSH config (`C:\Users\achyu\.ssh\config`)
+
+```
+Host xiaomi-server
+    HostName 100.94.65.30
+    User u0_a386
+    Port 8022
+
+Host xiaomi-server-lan
+    HostName 192.168.1.96
+    User u0_a386
+    Port 8022
+```
+
+Both the PC and the phone must be signed in to Tailscale for `xiaomi-server`. If the PC is not on the tailnet, use `ssh xiaomi-server-lan`.
+
+### Optional: pin the LAN address
+
+A DHCP reservation in the router (bind the phone's MAC to a fixed IP) makes `wlan0` stable too. On Android set the Wi-Fi network's *Privacy → MAC type* to **Use device MAC**, otherwise the phone uses a random MAC and the reservation won't match.
 
 ---
 
@@ -262,23 +286,12 @@ Only one of these can match the phone at a time, so at least some of them are ou
 
 ### Quick Connect
 
-SSH is pre-configured so you can connect with a single command:
-
 ```bash
-ssh xiaomi-server
+ssh xiaomi-server         # via Tailscale (works anywhere)
+ssh xiaomi-server-lan     # via home Wi-Fi
 ```
 
-This works because of the SSH config entry at `C:\Users\achyu\.ssh\config`:
-
-```
-Host xiaomi-server
-    HostName 192.168.1.112
-    User u0_a386
-    Port 8022
-```
-
-> [!NOTE]
-> The `HostName` IP may change if the phone reconnects to the network. See [Network & IP Addresses](#-network--ip-addresses) for how to make it permanent.
+The aliases are defined in `C:\Users\achyu\.ssh\config`, see [Network & IP Addresses](#-network--ip-addresses).
 
 ### Optional: SSH Key Authentication
 
